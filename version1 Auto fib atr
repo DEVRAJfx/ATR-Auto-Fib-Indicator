@@ -1,0 +1,93 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © INDRTH
+
+//@version=6
+indicator("Omni-Fib Market Structure Automator", shorttitle="Omni-Fib [INDRTH]", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=500)
+
+// --- Inputs ---
+group_filter    = "Detection Logic (The Filter)"
+atrPeriod       = input.int(5, "ATR Period", minval=1, group=group_filter, tooltip="Lookback for average volatility.")
+atrMultiplier   = input.float(2.5, "ATR Multiplier", minval=0.1, step=0.1, group=group_filter, tooltip="How many times the ATR should a candle be to trigger.")
+bosLookback     = input.int(10, "BOS Lookback (Bars)", minval=1, group=group_filter, tooltip="Number of bars to check for a new High/Low breakout.")
+volMultiplier   = input.float(1.5, "Volume Multiplier", minval=1.0, step=0.1, group=group_filter, tooltip="Minimum volume spike compared to 20 SMA.")
+
+group_visual    = "Fibonacci & Aesthetics"
+extensionLen    = input.int(30, "Extension Length (Bars)", minval=1, group=group_visual)
+bullColor       = input.color(#089981, "Bullish Color", group=group_visual)
+bearColor       = input.color(#f23645, "Bearish Color", group=group_visual)
+pocketColor     = input.color(color.new(#FFD700, 85), "Golden Pocket Color", group=group_visual)
+textColor       = input.color(color.white, "Label Text Color", group=group_visual)
+
+// --- Management Persistent Storage ---
+var line[]  lineStorage  = array.new_line()
+var label[] labelStorage = array.new_label()
+var box[]   boxStorage   = array.new_box()
+
+// --- Core Logic ---
+atrVal      = ta.atr(atrPeriod)
+volSma      = ta.sma(volume, 20)
+hLook       = ta.highest(high[1], bosLookback)
+lLook       = ta.lowest(low[1], bosLookback)
+
+rangeSize   = high - low
+
+isAtrTrigger    = rangeSize > (atrVal * atrMultiplier)
+isVolConfirmed  = volume > (volSma * volMultiplier)
+isHighBOS       = high > hLook
+isLowBOS        = low < lLook
+
+bool isBullishTrigger = isAtrTrigger and isVolConfirmed and isHighBOS and close > open
+bool isBearishTrigger = isAtrTrigger and isVolConfirmed and isLowBOS and close < open
+
+// --- Array Management ---
+manage_objects() =>
+    if array.size(boxStorage) > 10
+        box.delete(array.shift(boxStorage))
+    while array.size(lineStorage) > 70 // 7 lines per Fib set * 10 sets
+        line.delete(array.shift(lineStorage))
+    while array.size(labelStorage) > 70
+        label.delete(array.shift(labelStorage))
+
+// --- Execution ---
+if isBullishTrigger or isBearishTrigger
+    float startP = isBullishTrigger ? low : high
+    float endP   = isBullishTrigger ? high : low
+    float diff   = endP - startP
+    color theme  = isBullishTrigger ? bullColor : bearColor
+    
+    int x1 = bar_index
+    int x2 = bar_index + extensionLen
+    
+    // Draw Levels
+    float[] ratios = array.from(0.0, 0.236, 0.382, 0.5, 0.618, 1.0, 1.618)
+    for ratio in ratios
+        float price = startP + (diff * ratio)
+        string txt = str.tostring(ratio, "#.###") + " [" + str.tostring(price, format.mintick) + "]"
+        
+        if ratio == 0.0
+            txt := "0.0 (LOW) [" + str.tostring(price, format.mintick) + "]"
+        else if ratio == 1.0
+            txt := "1.0 (HIGH) [" + str.tostring(price, format.mintick) + "]"
+            
+        ln = line.new(x1, price, x2, price, xloc.bar_index, extend.none, theme, line.style_dashed, 1)
+        lb = label.new(x2, price, txt, xloc.bar_index, yloc.price, color(na), label.style_label_left, textColor, size.small)
+        
+        array.push(lineStorage, ln)
+        array.push(labelStorage, lb)
+    
+    // Golden Pocket Box (0.5 to 0.618)
+    float p618 = startP + (diff * 0.618)
+    float p500 = startP + (diff * 0.500)
+    
+    // Ensure 'top' is always higher than 'bottom' for the box function
+    float boxTop = math.max(p618, p500)
+    float boxBot = math.min(p618, p500)
+    
+    bx = box.new(left = x1, top = boxTop, right = x2, bottom = boxBot, border_color = color.new(theme, 70), bgcolor = pocketColor)
+    array.push(boxStorage, bx)
+    
+    manage_objects()
+
+// Visual Alert Shapes
+plotshape(isBullishTrigger, "Bullish Impulse", shape.triangleup, location.belowbar, color.new(bullColor, 0), size=size.small)
+plotshape(isBearishTrigger, "Bearish Impulse", shape.triangledown, location.abovebar, color.new(bearColor, 0), size=size.small)
